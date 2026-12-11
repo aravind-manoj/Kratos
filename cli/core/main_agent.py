@@ -1,6 +1,7 @@
 import threading
 from uuid import uuid4
 from langchain_core.tools import tool
+from cli.core.agent_skills import skill_catalog_text
 from cli.core.live_state import LiveState
 from cli.core.llm import create_main_llm
 from cli.core.logger import log_info
@@ -37,16 +38,46 @@ class MainAgent:
     default_image = self.default_image
     agent = self
 
-    @tool("create_subagent")
-    def create_subagent(task: str, image: str = default_image) -> str:
-      """Create a new sub-agent with its own Docker container for a specific task."""
+    @tool("list_agent_skills")
+    def list_agent_skills() -> str:
+      """List task-specific skills available for specialist assignments."""
+      return skill_catalog_text()
+
+    @tool("create_skill_subagent")
+    def create_skill_subagent(
+      task: str,
+      skill: str,
+      image: str = default_image,
+    ) -> str:
+      """Create a specialist with one required task skill and its own prompt.
+
+      Call list_agent_skills first and pass one exact category/name skill.
+      Create separate specialists for distinct testing jobs or skills.
+      """
+      subagent_id = f"subagent-{uuid4()}"
+      sub = None
       try:
-        subagent_id = f"subagent-{uuid4()}"
-        sub = SubAgent(subagent_id, task, live_state, image=image, provider=agent.provider)
-        sub.start()
+        sub = SubAgent(
+          subagent_id,
+          task,
+          live_state,
+          image=image,
+          provider=agent.provider,
+          primary_skill=skill,
+        )
         subagents[subagent_id] = sub
-        return f"Sub-agent '{subagent_id}' created and started.\nTask:\n{task}"
+        sub.start()
+        return (
+          f"{skill} specialist '{subagent_id}' created and started.\n"
+          f"Loaded baseline methodology and {sub.primary_skill}.\nTask:\n{task}"
+        )
       except Exception as e:
+        if sub is not None:
+          try:
+            sub.stop()
+          except Exception:
+            pass
+        subagents.pop(subagent_id, None)
         return f"Error creating sub-agent: {e}"
 
     @tool("send_message")
@@ -79,7 +110,10 @@ class MainAgent:
       """List all sub-agents with their ID and assigned task."""
       if not subagents:
         return "No sub-agents have been created."
-      lines = [f"- **{sid}**:\n{sub.task}" for sid, sub in subagents.items()]
+      lines = [
+        f"- **{sid}** (skill: {sub.primary_skill}):\n{sub.task}"
+        for sid, sub in subagents.items()
+      ]
       return "Sub-agents:\n" + "\n".join(lines)
 
     @tool("stop_subagent")
@@ -116,7 +150,8 @@ class MainAgent:
       return f"Waited for {seconds} seconds."
 
     return [
-      create_subagent,
+      list_agent_skills,
+      create_skill_subagent,
       send_message,
       check_subagent_status,
       get_subagent_findings,

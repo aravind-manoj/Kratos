@@ -18,10 +18,6 @@ class ReactLoop:
     self.context_manager = ContextManager()
     self.agent_id = agent_id
 
-  def trim_if_needed(self) -> None:
-    if len(self.messages) > ContextManager.MAX_MESSAGES:
-      self.messages = self.context_manager.trim_context(self.messages)
-
   def run_turn(
     self,
     nudge: str | None = None,
@@ -34,35 +30,86 @@ class ReactLoop:
       if stop_event and stop_event.is_set():
         return TurnResult(stopped=True)
 
+      self.messages = self.context_manager.normalize_messages(self.messages)
       log_info(f"LLM inference (round {round_num + 1})", agent_id=self.agent_id)
-      response = self.llm.invoke(self.messages)
+      while True:
+        try:
+          response = self.llm.invoke(self.messages)
+          break
+        except Exception as error:
+          if not self.context_manager.is_context_limit_error(error):
+            raise
+          trimmed = self.context_manager.trim_context(self.messages)
+          if trimmed is None:
+            log_error(
+              "The model rejected the context size, and no more history can be safely trimmed.",
+              agent_id=self.agent_id,
+            )
+            raise
+          self.messages = trimmed
+
+      if response.tool_calls:
+        call_ids = [call.get("id") for call in response.tool_calls]
+        if (
+          any(not isinstance(call_id, str) or not call_id for call_id in call_ids)
+          or len(call_ids) != len(set(call_ids))
+        ):
+          raise RuntimeError("The model returned a tool-call batch with missing or duplicate IDs.")
+
+      print("response: ", response.content)
       self.messages.append(response)
 
       if not response.tool_calls:
         break
 
-      for tc in response.tool_calls:
+      interrupted = False
+      for call_index, tc in enumerate(response.tool_calls):
         if stop_event and stop_event.is_set():
-          return TurnResult(stopped=True)
+          interrupted = True
+          self._append_skipped_tool_results(response.tool_calls[call_index:])
+          break
 
-        name = tc["name"]
+        name = tc.get("name") or "unknown"
         args = tc.get("args") or {}
+        call_id = tc.get("id")
         tool = self.tools_by_name.get(name)
         log_info(f"Tool: {name}({args})", agent_id=self.agent_id)
 
         try:
           result = tool.invoke(args) if tool else f"Unknown tool: {name}"
-        except InterruptedError:
+        except InterruptedError as error:
+          self.messages.append(
+            ToolMessage(
+              content=f"Tool execution interrupted; its outcome may be incomplete: {error}",
+              tool_call_id=call_id,
+              name=name,
+            )
+          )
+          self._append_skipped_tool_results(response.tool_calls[call_index + 1 :])
           raise
         except Exception as e:
           log_error(f"Tool {name} failed: {e}", agent_id=self.agent_id)
           result = f"Tool error: {e}"
 
         self.messages.append(
-          ToolMessage(content=str(result), tool_call_id=tc["id"], name=name)
+          ToolMessage(content=str(result), tool_call_id=call_id, name=name)
         )
 
-      self.trim_if_needed()
+      if interrupted:
+        return TurnResult(stopped=True)
 
-    self.trim_if_needed()
     return TurnResult()
+
+  def _append_skipped_tool_results(self, tool_calls: list[dict]) -> None:
+    """Close an assistant tool-call batch when execution stops partway through."""
+    for tool_call in tool_calls:
+      call_id = tool_call.get("id")
+      if not call_id:
+        continue
+      self.messages.append(
+        ToolMessage(
+          content="Tool was not executed because the agent stopped before reaching it.",
+          tool_call_id=call_id,
+          name=tool_call.get("name") or "unknown",
+        )
+      )

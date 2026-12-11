@@ -3,10 +3,10 @@ import threading
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 from cli.core.docker_controller import Controller
+from cli.core.agent_skills import render_subagent_prompt
 from cli.core.live_state import LiveState
 from cli.core.llm import create_sub_llm
 from cli.core.logger import log_error, log_info, log_warn
-from cli.core.prompts import SUB_AGENT_PROMPT
 from cli.core.react_loop import ReactLoop
 
 _KEY_MAP = {
@@ -58,6 +58,7 @@ def format_subagent_report(
 
   if findings_only:
     result = f"--- Findings from {subagent_id} ---\n"
+    result += f"  Assigned skill: {sub.primary_skill}\n"
     if findings:
       for i, f in enumerate(findings, 1):
         result += f"  {i}. {f}\n"
@@ -69,6 +70,7 @@ def format_subagent_report(
 
   steps = sub.get_completed_steps()
   result = f"Sub-agent '{subagent_id}':\n  Status: {sub.get_status()}\n"
+  result += f"  Assigned skill: {sub.primary_skill}\n"
   if steps:
     result += f"  Completed Steps ({len(steps)}):\n"
     for i, step in enumerate(steps, 1):
@@ -82,6 +84,8 @@ def format_subagent_report(
       result += f"    {i}. {f}\n"
   else:
     result += "  Findings: None yet\n"
+  if summary:
+    result += f"  Final Summary: {summary}\n"
   return result
 
 
@@ -107,13 +111,16 @@ class SubAgent:
     subagent_id: str,
     task: str,
     live_state: LiveState,
+    primary_skill: str,
     image: str = "ubuntu:latest",
     provider: str | None = None,
   ):
     self.id = subagent_id
     self.task = task
     self.image = image
+    self.primary_skill = primary_skill
     self.live_state = live_state
+    system_prompt, _ = render_subagent_prompt(primary_skill)
     self.state: dict = {
       "status": "starting",
       "completed_steps": [],
@@ -139,7 +146,7 @@ class SubAgent:
     self.loop = ReactLoop(
       create_sub_llm(provider),
       self._build_tools(),
-      SUB_AGENT_PROMPT,
+      system_prompt,
       agent_id=subagent_id,
     )
 
@@ -227,11 +234,12 @@ class SubAgent:
 
     @tool("report_to_main")
     def report_to_main(summary: str) -> str:
-      """Signal task completion with a summary."""
+      """Submit the final report and complete this specialist assignment."""
       self._check_stopped()
       ctx["state"]["summary"] = summary
       ctx["state"]["status"] = "completed"
       self._sync_live_state()
+      ctx["stop_event"].set()
       return "Task completion reported. Your task is now complete."
 
     return [
@@ -246,7 +254,11 @@ class SubAgent:
     ]
 
   def start(self):
-    self.live_state.register_subagent(self.id, self.task)
+    self.live_state.register_subagent(
+      self.id,
+      self.task,
+      primary_skill=self.primary_skill,
+    )
     self.controller.start()
     threading.Thread(target=self._run, daemon=True).start()
 

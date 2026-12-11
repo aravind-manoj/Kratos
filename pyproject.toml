@@ -7,6 +7,7 @@ requires-python = ">=3.13"
 dependencies = [
     "docker>=7.1.0",
     "fastapi>=0.115.0",
+    "jinja2>=3.1.0",
     "langchain>=1.2.12",
     "langchain-core>=0.3.0",
     "langchain-groq>=1.1.2",
@@ -30,3 +31,4 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["cli"]
+include = ["cli/agents/prompts/*.jinja", "cli/skills/*.md", "cli/skills/**/*.md"]

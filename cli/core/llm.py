@@ -16,10 +16,15 @@ PROVIDER_ALIASES: dict[str, str] = {
   "openrouter": "openrouter",
   "router": "openrouter",
   "groq": "groq",
+  "custom": "custom",
+  "openai-compatible": "custom",
+  "ollama": "custom",
+  "lmstudio": "custom",
+  "lm-studio": "custom",
 }
 
-# First match wins when multiple API keys are set without LLM_PROVIDER / --provider.
-AUTO_DETECT_ORDER = ("openai", "anthropic", "google", "openrouter", "groq")
+# First match wins when multiple providers are configured without LLM_PROVIDER / --provider.
+AUTO_DETECT_ORDER = ("openai", "anthropic", "google", "openrouter", "groq", "custom")
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -44,8 +49,8 @@ PROVIDERS: dict[str, ProviderSpec] = {
   ),
   "google": ProviderSpec(
     env_keys=("GOOGLE_API_KEY", "GEMINI_API_KEY"),
-    main_model="gemini-3.1-flash-lite",
-    sub_model="gemini-3.1-pro-preview",
+    main_model="gemini-flash-lite-latest",
+    sub_model="gemini-flash-lite-latest",
   ),
   "openrouter": ProviderSpec(
     env_keys=("OPENROUTER_API_KEY",),
@@ -56,6 +61,11 @@ PROVIDERS: dict[str, ProviderSpec] = {
     env_keys=("GROQ_API_KEY",),
     main_model="openai/gpt-oss-20b",
     sub_model="openai/gpt-oss-120b",
+  ),
+  "custom": ProviderSpec(
+    env_keys=("CUSTOM_API_KEY",),
+    main_model="gpt-6-luna",
+    sub_model="gpt-6-luna",
   ),
 }
 
@@ -81,18 +91,26 @@ def provider_env_key(provider: str) -> str | None:
   return None
 
 
-def provider_has_credentials(provider: str) -> bool:
+def provider_is_configured(provider: str) -> bool:
+  if provider == "custom":
+    # A key is optional for local servers such as Ollama; the endpoint is required.
+    return bool(os.getenv("CUSTOM_BASE_URL"))
   return provider_env_key(provider) is not None
 
 
 def list_configured_providers() -> list[str]:
-  return [p for p in AUTO_DETECT_ORDER if provider_has_credentials(p)]
+  return [p for p in AUTO_DETECT_ORDER if provider_is_configured(p)]
 
 
 def resolve_provider(explicit: str | None = None) -> str:
   if explicit:
     provider = normalize_provider(explicit)
-    if not provider_has_credentials(provider):
+    if not provider_is_configured(provider):
+      if provider == "custom":
+        raise LLMProviderError(
+          "Provider 'custom' selected but no endpoint found. Set CUSTOM_BASE_URL. "
+          "CUSTOM_API_KEY is optional."
+        )
       spec = PROVIDERS[provider]
       keys = " or ".join(spec.env_keys)
       raise LLMProviderError(
@@ -109,16 +127,17 @@ def resolve_provider(explicit: str | None = None) -> str:
     return configured[0]
   if len(configured) > 1:
     raise LLMProviderError(
-      "Multiple LLM API keys found "
+      "Multiple LLM providers configured "
       f"({', '.join(configured)}). Set LLM_PROVIDER or pass --provider."
     )
 
   key_hints = ", ".join(
-    f"{p}: {'/'.join(PROVIDERS[p].env_keys)}" for p in AUTO_DETECT_ORDER
+    f"{p}: {'CUSTOM_BASE_URL (CUSTOM_API_KEY optional)' if p == 'custom' else '/'.join(PROVIDERS[p].env_keys)}"
+    for p in AUTO_DETECT_ORDER
   )
   raise LLMProviderError(
-    f"No LLM API key found. Set one of: {key_hints}. "
-    "Optionally set LLM_PROVIDER to choose when multiple keys are present."
+    f"No LLM provider configured. Set one of: {key_hints}. "
+    "Optionally set LLM_PROVIDER to choose when multiple providers are configured."
   )
 
 
@@ -168,6 +187,16 @@ def create_llm(provider: str, *, role: Role) -> BaseChatModel:
     from langchain_groq import ChatGroq
 
     return ChatGroq(model=model, api_key=os.getenv("GROQ_API_KEY"), temperature=temperature)
+
+  if provider == "custom":
+    from langchain_openai import ChatOpenAI
+
+    return ChatOpenAI(
+      model=model,
+      api_key=os.getenv("CUSTOM_API_KEY") or "ollama",
+      base_url=os.getenv("CUSTOM_BASE_URL"),
+      temperature=temperature,
+    )
 
   raise LLMProviderError(f"Unsupported provider: {provider}")
 

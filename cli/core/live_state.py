@@ -10,6 +10,7 @@ log = logging.getLogger("kratos.live_state")
 class SubAgentSnapshot:
   id: str
   task: str
+  primary_skill: str
   status: str = "starting"
   completed_steps: list[str] = field(default_factory=list)
   findings: list[str] = field(default_factory=list)
@@ -69,9 +70,19 @@ class LiveState:
     if scan:
       self._emit({"type": "scan_update", "scan": scan})
 
-  def register_subagent(self, subagent_id: str, task: str) -> None:
+  def register_subagent(
+    self,
+    subagent_id: str,
+    task: str,
+    *,
+    primary_skill: str,
+  ) -> None:
     with self._lock:
-      self._subagents[subagent_id] = SubAgentSnapshot(id=subagent_id, task=task)
+      self._subagents[subagent_id] = SubAgentSnapshot(
+        id=subagent_id,
+        task=task,
+        primary_skill=primary_skill,
+      )
       sub = self._subagents[subagent_id].to_dict()
     self._emit({"type": "subagent_update", "subagent": sub})
 

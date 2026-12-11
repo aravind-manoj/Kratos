@@ -35,7 +35,7 @@ Options:
   --no-browser               Do not auto-open the dashboard in a browser
   --no-ui                    Headless mode — skip the web dashboard
   --provider TEXT            LLM provider: openai, anthropic, google,
-                             openrouter, groq (auto-detects from env if omitted)
+                             openrouter, groq, custom (auto-detects from env if omitted)
 
 Environment:
   LLM_PROVIDER               Force provider when multiple API keys are set
@@ -48,6 +48,8 @@ Environment:
   OPENROUTER_API_KEY         OpenRouter API key
   OPENROUTER_BASE_URL        OpenRouter API base (default: openrouter.ai/api/v1)
   GROQ_API_KEY               Groq API key
+  CUSTOM_BASE_URL            OpenAI-compatible API base URL (required for custom)
+  CUSTOM_API_KEY             Optional API key for a custom endpoint
 
 Examples:
   kratos scan 192.168.1.1
@@ -93,7 +95,7 @@ def scan(
   provider: Optional[str] = typer.Option(
     None,
     "--provider",
-    help="LLM provider: openai, anthropic, google, openrouter, groq (auto-detects from env if omitted)",
+    help="LLM provider: openai, anthropic, google, openrouter, groq, custom (auto-detects from env if omitted)",
   ),
 ):
   """Run an autonomous pentest against the given target(s).

@@ -149,6 +149,7 @@ class PentestOrchestrator:
         {
           "id": sid,
           "task": sub.task,
+          "primary_skill": sub.primary_skill,
           "status": sub.get_status(),
           "completed_steps": sub.get_completed_steps(),
           "findings": sub.get_findings(),
